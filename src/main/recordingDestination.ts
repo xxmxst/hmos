@@ -16,5 +16,5 @@ export async function createRecordingPath(videosDirectory: string): Promise<stri
   const pad = (value: number, length = 2) => String(value).padStart(length, "0");
   const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const time = `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}-${pad(now.getMilliseconds(), 3)}`;
-  return join(folder, `录屏-${date}_${time}-${randomUUID().slice(0, 8)}.webm`);
+  return join(folder, `录屏-${date}_${time}-${randomUUID().slice(0, 8)}.mp4`);
 }

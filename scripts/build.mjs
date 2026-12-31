@@ -38,8 +38,9 @@ await build({
 });
 
 await build({
-  entryPoints: ["src/preload/preload.ts"],
-  outfile: "dist/preload/preload.cjs",
+  entryPoints: ["src/preload/preload.ts", "src/preload/files.ts"],
+  outdir: "dist/preload",
+  outExtension: { ".js": ".cjs" },
   bundle: true,
   platform: "node",
   target: "node22",

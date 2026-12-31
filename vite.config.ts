@@ -16,7 +16,7 @@ export default defineConfig({
     outDir: "dist/renderer",
     emptyOutDir: true,
     rollupOptions: {
-      input: resolve(__dirname, "index.html")
+      input: [resolve(__dirname, "index.html"), resolve(__dirname, "files.html")]
     }
   }
 });

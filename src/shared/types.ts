@@ -258,6 +258,13 @@ export type WindowMode = "full" | "compact";
 export type WindowAction = "minimize" | "maximize-toggle" | "close";
 export interface WindowState { mode: WindowMode; maximized: boolean; }
 
+export interface RecordingFrame {
+  data: ArrayBuffer;
+  timestampUs: number;
+  keyFrame: boolean;
+  config?: { width: number; height: number; description: ArrayBuffer };
+}
+
 export interface HmRemoteApi {
   getWindowState(): Promise<WindowState>;
   setWindowMode(mode: WindowMode): Promise<WindowState>;
@@ -267,12 +274,14 @@ export interface HmRemoteApi {
   listDevices(): Promise<DeviceInfo[]>;
   getDiagnostics(): Promise<Diagnostics>;
   configureAndroid(): Promise<boolean>;
+  openFiles(device: string): Promise<void>;
   installApk(device: string, file: File): Promise<void>;
   copyScreenshot(device: string, fallback?: OcrFallbackFrame): Promise<void>;
   saveScreenshot(device: string, fallback?: OcrFallbackFrame): Promise<string | null>;
+  openSavedFolder(kind: "recording" | "screenshot"): Promise<void>;
   beginRecording(): Promise<{ id: string } | null>;
-  appendRecording(id: string, data: ArrayBuffer): Promise<void>;
-  finishRecording(id: string): Promise<string | null>;
+  appendRecording(id: string, frame: RecordingFrame): Promise<void>;
+  finishRecording(id: string, durationUs?: number): Promise<string | null>;
   onStopRecording(callback: () => void): () => void;
   start(options: StartOptions): Promise<void>;
   stop(): Promise<void>;
@@ -289,7 +298,9 @@ export interface HmRemoteApi {
   captureOcrSnapshot(serial: string, fallbackFrame?: OcrFallbackFrame): Promise<OcrSnapshot>;
   recognizeOcr(snapshotId: string): Promise<OcrResult>;
   cancelOcr(snapshotId?: string): Promise<void>;
+  setAutomaticInputPaused(paused: boolean): void;
   copyText(text: string): Promise<void>;
+  onDeviceCopy(callback: (success: boolean) => void): () => void;
   onStatus(callback: (status: MirrorStatus) => void): () => void;
   onOcrProgress(callback: (progress: OcrProgress) => void): () => void;
 }

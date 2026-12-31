@@ -131,7 +131,7 @@ if (!process.versions.electron) {
       window.close();
       await until(() => window.isDestroyed(), "close saves recording");
       const folder = join(videos, "鸿蒙投屏助手", "录屏");
-      const saved = readdirSync(folder).filter(name => name.endsWith(".webm") && statSync(join(folder, name)).size > 1000);
+      const saved = readdirSync(folder).filter(name => name.endsWith(".mp4") && statSync(join(folder, name)).size > 1000);
       assert.equal(saved.length, 1, "Installation and mode switching must preserve recording");
       console.log("Provided APK installed; video, mode switching and recording close-save passed");
     } else {

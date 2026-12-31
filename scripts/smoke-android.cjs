@@ -1,4 +1,5 @@
 const { join, resolve } = require("node:path");
+const checkMp4Playback = require("./mp4-playback.cjs");
 const { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } = require("node:fs");
 
 // 此脚本显式运行时才连接实机，测试产物仅保存到项目 .tmp 目录。
@@ -32,7 +33,7 @@ if (!process.versions.electron) {
   mkdirSync(videos, { recursive: true });
   app.setPath("videos", videos);
   const recordingsFolder = join(videos, "鸿蒙投屏助手", "录屏");
-  const recordedFiles = () => existsSync(recordingsFolder) ? readdirSync(recordingsFolder).filter(name => name.endsWith(".webm")) : [];
+  const recordedFiles = () => existsSync(recordingsFolder) ? readdirSync(recordingsFolder).filter(name => name.endsWith(".mp4")) : [];
   const selections = [picturePath];
   let saveDialogCount = 0;
   dialog.showSaveDialog = async () => {
@@ -187,20 +188,13 @@ if (!process.versions.electron) {
     const recording = readFileSync(recordPath);
     const preservedRecording = Buffer.from(recording);
     console.log("Recording saved automatically under the system Videos directory");
-    if (recording.subarray(0, 4).toString("hex") !== "1a45dfa3") throw new Error("Invalid WebM recording");
+    if (recording.toString("ascii", 4, 8) !== "ftyp" || !recording.includes("moov")) throw new Error("Invalid MP4 recording");
     const playback = await run(`(async () => {
       const bytes = Uint8Array.from(atob(${JSON.stringify(recording.toString("base64"))}), c => c.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], {type:'video/webm'}));
-      const video = document.createElement('video'); video.muted = true;
-      try { return await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Playback timeout')), 5000);
-        video.onloadeddata = () => { clearTimeout(timer); resolve({width:video.videoWidth,height:video.videoHeight}); };
-        video.onerror = () => { clearTimeout(timer); reject(new Error('Playback failed')); };
-        video.src = url; video.load();
-      }); } finally { video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
+      const url = URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
+      return (${checkMp4Playback.toString()})(url);
     })()`);
-    if (!playback.width || !playback.height) throw new Error("Recording has no video");
-    console.log("WebM recording plays:", JSON.stringify({ ...playback, bytes: recording.length }));
+    console.log("MP4 recording plays and seeks:", JSON.stringify({ ...playback, bytes: recording.length }));
 
     await run("document.querySelector('#record-button').click()");
     await until(async () => run("document.querySelector('#record-button').getAttribute('aria-pressed') === 'true'"), "second recording");
@@ -211,7 +205,7 @@ if (!process.versions.electron) {
     const nextFiles = recordedFiles().filter(name => name !== firstFiles[0]);
     if (nextFiles.length !== 1 || !readFileSync(recordPath).equals(preservedRecording)) throw new Error("Successive recordings overwrote an existing file");
     const closeRecordPath = join(recordingsFolder, nextFiles[0]);
-    if (!existsSync(closeRecordPath) || readFileSync(closeRecordPath).subarray(0, 4).toString("hex") !== "1a45dfa3") {
+    if (!existsSync(closeRecordPath) || !readFileSync(closeRecordPath).includes("moov")) {
       throw new Error("Recording was not flushed on close");
     }
     clearTimeout(deadline);

@@ -864,6 +864,29 @@ kbd {
   transform: translate(-50%, 0);
 }
 
+.toast.saved {
+  width: max-content;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.toast.saved.visible { pointer-events: auto; }
+#open-saved-folder {
+  flex: none;
+  margin-left: auto;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  color: #102136;
+  background: #90c6ff;
+  cursor: pointer;
+  font-weight: 600;
+}
+#open-saved-folder:hover { background: #b9dcff; }
+
 
 
 .control-rail {

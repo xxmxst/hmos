@@ -64,6 +64,7 @@ const elements = {
   videoPackets: required<HTMLElement>("metric-video-packets"),
   h264: required<HTMLElement>("metric-h264"),
   paste: required<HTMLButtonElement>("paste-button"),
+  files: required<HTMLButtonElement>("files-button"),
   rotate: required<HTMLButtonElement>("rotate-button"),
   ocr: required<HTMLButtonElement>("ocr-button"),
   screenshot: required<HTMLButtonElement>("screenshot-button"),
@@ -114,6 +115,12 @@ let toastTimer = 0;
 let activeVideoPort: MessagePort | null = null;
 let disposeVideoPort: (() => void) | null = null;
 let ocrActive = false;
+let imeComposing = false;
+const updateAutomaticInputPause = () => window.hmRemote.setAutomaticInputPaused(ocrActive || imeComposing);
+elements.keyboardInput.addEventListener("compositionstart", () => { imeComposing = true; updateAutomaticInputPause(); });
+elements.keyboardInput.addEventListener("compositionend", () => { imeComposing = false; updateAutomaticInputPause(); });
+elements.keyboardInput.addEventListener("blur", () => { imeComposing = false; updateAutomaticInputPause(); });
+window.addEventListener("blur", () => { imeComposing = false; updateAutomaticInputPause(); });
 let ocrBusy = false;
 let ocrNeedsCancel = false;
 let ocrSnapshotId: string | null = null;
@@ -230,6 +237,7 @@ window.hmRemote.onVideoHealthProbe((request) => {
   }).catch(() => {});
 });
 window.hmRemote.onStatus(updateStatus);
+window.hmRemote.onDeviceCopy(success => showToast(success ? "手机文字已复制到电脑" : "写入电脑剪贴板失败，请重新复制"));
 window.hmRemote.onOcrProgress(updateOcrProgress);
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.data !== VIDEO_PORT_WINDOW_MESSAGE) {
@@ -279,6 +287,12 @@ elements.compactConnect.addEventListener("click", () => {
 });
 window.addEventListener("beforeunload", () => { deviceConnection.dispose(); apkInstaller.dispose(); });
 elements.paste.addEventListener("click", () => void pasteClipboard());
+elements.files.addEventListener("click", async () => {
+  releaseScreenControls();
+  keyboard.suspend();
+  try { await window.hmRemote.openFiles(elements.device.value); }
+  catch (error) { showToast(errorMessage(error)); }
+});
 elements.rotate.addEventListener("click", () => void rotate());
 elements.screenPower.addEventListener("click", () => void toggleScreenPower());
 elements.ocr.addEventListener("click", () => void startOcr());
@@ -487,6 +501,8 @@ function renderDevices(found: DeviceInfo[]): void {
 function updateConnectionButtons(): void {
   const selected = devices.some((device) => deviceKey(device) === elements.device.value && device.state === "ready");
   const installing = apkInstaller.busy;
+  elements.files.disabled = connecting || !selected || !elements.device.value.startsWith("adb:");
+  elements.files.title = elements.files.disabled ? "请选择已授权的 Android USB 设备" : "打开手机文件窗口，拖入上传或保存到电脑";
   elements.device.disabled = sessionActive || connecting || installing;
   elements.profile.disabled = sessionActive || connecting || installing;
   elements.configureAndroid.disabled = sessionActive || connecting || installing;
@@ -722,6 +738,7 @@ async function startOcr(): Promise<void> {
   }
   const run = ++ocrRun;
   ocrActive = true;
+  updateAutomaticInputPause();
   ocrBusy = true;
   ocrNeedsCancel = false;
   ocrResult = null;
@@ -800,6 +817,7 @@ async function exitOcr(): Promise<void> {
   const shouldCancel = ocrNeedsCancel;
   ocrRun++;
   ocrActive = false;
+  updateAutomaticInputPause();
   ocrBusy = false;
   ocrNeedsCancel = false;
   ocrSnapshotId = null;
@@ -1100,7 +1118,7 @@ async function takeScreenshot(target: "clipboard" | "file"): Promise<void> {
       showToast("截图已复制到剪贴板，可直接粘贴");
     } else {
       const path = await window.hmRemote.saveScreenshot(elements.device.value, fallback);
-      if (path) showToast(`截图已保存：${path}`);
+      if (path) showToast(`截图已保存：${path}`, "screenshot");
     }
   } catch (error) { showToast(errorMessage(error)); }
   finally { screenshotBusy = false; screenshotTarget = null; updateCaptureButtons(); }
@@ -1114,7 +1132,7 @@ function updateCaptureButtons(): void {
   elements.record.disabled = recorder.busy || (!recorder.recording && (!connected || ocrActive || switching));
   elements.record.querySelector("small")!.textContent = recorder.busy ? "处理中" : recorder.recording ? "停录" : "录屏";
   elements.record.querySelector("span")!.textContent = recorder.busy ? "…" : recorder.recording ? "■" : "●";
-  elements.record.title = recorder.busy ? "正在处理录屏，请稍候" : recorder.recording ? "停止录屏并保存" : "录制投屏画面（自动保存到系统视频目录，WebM，不录声音）";
+  elements.record.title = recorder.busy ? "正在处理录屏，请稍候" : recorder.recording ? "停止录屏并保存" : "录制投屏画面（自动保存到系统视频目录，MP4，不录声音）";
   elements.record.setAttribute("aria-label", elements.record.title);
   elements.record.setAttribute("aria-pressed", String(recorder.recording));
 }
@@ -1192,12 +1210,44 @@ function chip(text: string, warning = false): HTMLSpanElement {
   return element;
 }
 
-function showToast(message: string): void {
-  elements.toast.textContent = message;
-  elements.toast.classList.add("visible");
+function hideToastAfter(ms: number) {
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => elements.toast.classList.remove("visible"), 3_600);
+  toastTimer = window.setTimeout(() => {
+    elements.toast.classList.remove("visible");
+    elements.toast.inert = true;
+  }, ms);
 }
+
+function showToast(message: string, saved?: "recording" | "screenshot"): void {
+  const toast = elements.toast;
+  toast.inert = false;
+  toast.textContent = message;
+  toast.classList.toggle("saved", !!saved);
+  if (saved) {
+    const button = document.createElement("button");
+    button.id = "open-saved-folder";
+    button.type = "button";
+    button.textContent = "打开目录";
+    // Enter and Space belong to the local button while it has focus.
+    button.onkeydown = event => event.stopPropagation();
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      try { await window.hmRemote.openSavedFolder(saved); }
+      catch (error) {
+        if (toast.contains(button)) showToast(errorMessage(error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ""));
+      } finally { button.disabled = false; }
+    };
+    toast.append(button);
+  }
+  toast.classList.add("visible");
+  hideToastAfter(saved ? 10_000 : 3_600);
+}
+
+elements.toast.addEventListener("pointerenter", () => window.clearTimeout(toastTimer));
+elements.toast.addEventListener("pointerleave", () => hideToastAfter(3_600));
+elements.toast.addEventListener("focusin", () => window.clearTimeout(toastTimer));
+elements.toast.addEventListener("focusout", () => hideToastAfter(3_600));
 
 function isFormElement(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;

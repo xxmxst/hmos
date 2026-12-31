@@ -103,6 +103,12 @@ export function encodeScrcpyControl(command: ControlCommand, screen: DeviceScree
   if (command.kind === "rotate") return [Buffer.from([11])];
   if (command.kind === "keyboard") {
     validateKeyboardCommand(command);
+    if (command.ctrl && !command.alt && !command.shift && (command.key === "KeyC" || command.key === "KeyX")) {
+      // GET_CLIPBOARD injects COPY/CUT and waits for the action to finish.
+      // With clipboard_autosync=true, the resulting clipboard change is sent by the listener,
+      // just like a copy triggered directly on the phone.
+      return [Buffer.from([8, command.key === "KeyC" ? 1 : 2])];
+    }
     const meta = (command.ctrl ? 0x3000 : 0) | (command.shift ? 0x41 : 0) | (command.alt ? 0x12 : 0);
     return keyMessages(EDIT_KEY_CODES[command.key][0], meta);
   }

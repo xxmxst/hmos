@@ -20,6 +20,7 @@ import type {
   OcrFallbackFrame,
   OcrResult,
   OcrSnapshot,
+  RecordingFrame,
   ScreenPlaceholder,
   StartOptions,
   VideoDiagnostics,
@@ -33,6 +34,8 @@ import { HdcClient, parseHdcVersion } from "./hdc";
 import { captureForDevice } from "./deviceCapture";
 import { discoverDevices } from "./deviceDiscovery";
 import { AdbClient } from "./adb";
+import { UsbDebuggingAutoAllow } from "./usbDebuggingAutoAllow";
+import { readDefaultAdbFingerprint } from "./usbDebuggingDialog";
 import { ApkInstaller } from "./apkInstaller";
 import { validateImage } from "./deviceSnapshot";
 import { RecordingFile } from "./recordingFile";
@@ -46,12 +49,15 @@ import { OcrService } from "./ocrService";
 import { androidToolSettingsFile, resolveRuntimePaths } from "./paths";
 
 import { WindowController } from "./windowController";
+import { FileWindows } from "./fileWindows";
+import { openSavedFolder } from "./openSavedFolder";
 
 let windowController: WindowController | null = null;
 let mainWindow: BrowserWindow | null = null;
 let videoPort: MessagePortMain | null = null;
 let videoPortReady = false;
 const paths = resolveRuntimePaths();
+const fileWindows = new FileWindows(() => paths.adb);
 const hdc = paths.hdc ? new HdcClient(paths.hdc) : null;
 const harmonyMirror = new MirrorBridge(paths);
 const recoveryLog = new RecoveryLog(() => join(app.getPath("userData"), "video-recovery.log"));
@@ -81,7 +87,27 @@ const ocr = new OcrService(hdc, (progress) => {
   mainWindow?.webContents.send("ocr:progress", progress);
 }, (key) => captureForDevice(paths, hdc, key, "ocr"));
 
+let usbAuthPaused = false;
+let usbAuthSuspended = false;
+let usbAuthClosing = false;
+const usbDebuggingAutoAllow = new UsbDebuggingAutoAllow({
+  target: () => {
+    const serial = androidMirror.serial;
+    if (!mainWindow || mirrorBusy || usbAuthPaused || usbAuthSuspended || usbAuthClosing || mirror !== androidMirror
+      || androidMirror.status.state !== "streaming" || !paths.adb || !serial) return null;
+    return { serial, sessionId: androidMirror.videoSessionId, adbPath: paths.adb };
+  },
+  fingerprint: readDefaultAdbFingerprint,
+  run: (target, args, timeout) => new AdbClient(target.adbPath).run(args, timeout),
+  report: (event) => {
+    // Do not log the hierarchy, fingerprint, device identity or input contents.
+    if (event === "allowed") console.info("[usb-debugging] 已确认本机指纹，自动勾选始终允许并点击允许");
+    else if (event === "unrecognized") console.info("[usb-debugging] 弹窗或本机指纹未匹配，本次未点击");
+  }
+});
+
 function createWindow(): void {
+  usbAuthClosing = false;
   mainWindow = new BrowserWindow({
     frame: true,
     width: 1180,
@@ -104,6 +130,8 @@ function createWindow(): void {
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.on("close", (event) => {
     androidMirror.cancelAutomaticRecovery();
+    usbAuthClosing = true;
+    usbDebuggingAutoAllow.stop();
     if (apkInstaller.busy) {
       event.preventDefault();
       if (!closeAfterInstall) {
@@ -122,6 +150,7 @@ function createWindow(): void {
     }
   });
   mainWindow.on("closed", () => {
+    fileWindows.dispose();
     for (const pending of healthProbes.values()) pending.finish(null);
     videoPort?.close();
     videoPort = null;
@@ -245,7 +274,11 @@ function attachVideoPort(target: WebContents): void {
 
 for (const backend of [harmonyMirror, androidMirror]) {
   backend.on("status", (status) => {
-    if (mirror === backend) mainWindow?.webContents.send("mirror:status", status);
+    if (mirror === backend) {
+      if (backend === androidMirror && status.state === "streaming" && !usbAuthClosing && process.env.HMR_USB_AUTH_AUTO !== "0") usbDebuggingAutoAllow.start();
+      else usbDebuggingAutoAllow.stop();
+      mainWindow?.webContents.send("mirror:status", status);
+    }
   });
   backend.on("video", (packet: VideoPacket) => {
     if (mirror !== backend) return;
@@ -272,6 +305,19 @@ for (const backend of [harmonyMirror, androidMirror]) {
   backend.on("log", (line: string) => console.error(`[bridge] ${line}`));
 }
 
+androidMirror.on("clipboard", (text: string) => {
+  if (mirror !== androidMirror || !mainWindow || mainWindow.isDestroyed() || usbAuthClosing
+    || !["waiting-video", "streaming"].includes(androidMirror.status.state)) return;
+  try {
+    validateClipboardText(text);
+    clipboard.writeText(text);
+    mainWindow.webContents.send("clipboard:copy-result", true);
+  } catch {
+    // Clipboard contents must never be included in logs or notifications.
+    mainWindow.webContents.send("clipboard:copy-result", false);
+  }
+});
+
 function requireWindowController(sender: WebContents): WindowController {
   if (!mainWindow || mainWindow.webContents !== sender || !windowController) throw new Error("窗口不可用");
   return windowController;
@@ -293,6 +339,11 @@ ipcMain.on("window:video-size", (event, value: unknown) => {
 ipcMain.handle("apk:install", async (event, key: unknown, path: unknown) => {
   requireWindowController(event.sender);
   await apkInstaller.install(key, path);
+});
+
+ipcMain.handle("files:open", async (event, key: unknown) => {
+  requireWindowController(event.sender);
+  await fileWindows.open(key, event.sender);
 });
 
 ipcMain.handle("devices:list", async () => {
@@ -348,6 +399,8 @@ ipcMain.handle("mirror:start", async (_event, options: StartOptions) => {
   if (apkInstaller.busy) throw new Error("请等待 APK 安装完成后再切换设备");
   if (mirrorBusy) throw new Error("连接正在处理中，请稍候");
   mirrorBusy = true;
+  usbDebuggingAutoAllow.stop();
+  usbAuthPaused = false;
   try {
     if (options.backend !== undefined && options.backend !== "hdc" && options.backend !== "adb") throw new Error("设备类型无效");
     if (options.backend !== "adb") {
@@ -364,6 +417,8 @@ ipcMain.handle("mirror:start", async (_event, options: StartOptions) => {
 });
 ipcMain.handle("mirror:stop", async () => {
   if (apkInstaller.busy) throw new Error("请等待 APK 安装完成后再断开投屏");
+  usbDebuggingAutoAllow.stop();
+  usbAuthPaused = false;
   await ocr.cancel();
   await mirror.stop();
 });
@@ -375,10 +430,12 @@ function requireCurrentControlSession(sessionId: unknown, command?: ControlComma
 }
 ipcMain.handle("mirror:control", async (_event, command: ControlCommand, sessionId: unknown) => {
   requireCurrentControlSession(sessionId, command);
+  usbDebuggingAutoAllow.manualInput(command);
   await mirror.control(command);
 });
 ipcMain.handle("clipboard:paste", async (_event, sessionId: unknown) => {
   requireCurrentControlSession(sessionId);
+  usbDebuggingAutoAllow.manualInput();
   const text = clipboard.readText();
   validateClipboardText(text);
   await mirror.control({ kind: "paste", text });
@@ -412,6 +469,11 @@ ipcMain.handle(
   async (_event, snapshotId: string): Promise<OcrResult> => ocr.recognize(snapshotId)
 );
 ipcMain.handle("ocr:cancel", async (_event, snapshotId?: string) => ocr.cancel(snapshotId));
+ipcMain.on("input:automatic-pause", (event, paused: unknown) => {
+  if (mainWindow?.webContents !== event.sender || typeof paused !== "boolean") return;
+  usbAuthPaused = paused;
+  usbDebuggingAutoAllow.manualInput();
+});
 
 async function captureScreenshotImage(key: string, fallback?: OcrFallbackFrame): Promise<Electron.NativeImage> {
   let image: Buffer;
@@ -427,6 +489,13 @@ async function captureScreenshotImage(key: string, fallback?: OcrFallbackFrame):
 }
 
 let screenshotBusy = false;
+const savedDirectories: Partial<Record<"recording" | "screenshot", string>> = {};
+ipcMain.handle("saved:open-folder", (event, kind: unknown) => {
+  if (event.sender !== mainWindow?.webContents || (kind !== "recording" && kind !== "screenshot"))
+    throw new Error("保存目录不可用");
+  return openSavedFolder(savedDirectories[kind]);
+});
+
 ipcMain.handle("screen:copy", async (_event, key: string, fallback?: OcrFallbackFrame) => {
   if (screenshotBusy) throw new Error("截图正在处理中，请稍候");
   screenshotBusy = true;
@@ -452,6 +521,7 @@ ipcMain.handle("screen:save", async (_event, key: string, fallback?: OcrFallback
     const path = /\.png$/i.test(selection.filePath) ? selection.filePath : `${selection.filePath}.png`;
     try { await writeFile(path, image.toPNG()); }
     catch { throw new Error("截图保存失败，请检查保存位置和磁盘空间"); }
+    savedDirectories.screenshot = dirname(path);
     return path;
   } finally { screenshotBusy = false; }
 });
@@ -468,10 +538,11 @@ ipcMain.handle("recording:begin", async () => {
     return { id };
   } finally { recordingStartPending = false; }
 });
-ipcMain.handle("recording:append", async (_event, id: string, data: ArrayBuffer) => recordings.append(id, data));
-ipcMain.handle("recording:finish", async (_event, id: string) => {
+ipcMain.handle("recording:append", async (_event, id: string, frame: RecordingFrame) => recordings.append(id, frame));
+ipcMain.handle("recording:finish", async (_event, id: string, durationUs?: number) => {
   try {
-    const path = await recordings.finish(id);
+    const path = await recordings.finish(id, durationUs);
+    if (path) savedDirectories.recording = dirname(path);
     if (closeAfterRecording) { closeAfterRecording = false; setImmediate(() => mainWindow?.close()); }
     return path;
   } catch (error) { closeAfterRecording = false; throw error; }
@@ -502,8 +573,15 @@ ipcMain.on("video:diagnostics", (event, value: unknown) => {
 
 app.whenReady().then(() => {
   createWindow();
-  powerMonitor.on("suspend", () => androidMirror.suspendVideoMonitoring(true));
-  powerMonitor.on("resume", () => androidMirror.suspendVideoMonitoring(false));
+  powerMonitor.on("suspend", () => {
+    usbAuthSuspended = true;
+    usbDebuggingAutoAllow.manualInput();
+    androidMirror.suspendVideoMonitoring(true);
+  });
+  powerMonitor.on("resume", () => {
+    usbAuthSuspended = false;
+    androidMirror.suspendVideoMonitoring(false);
+  });
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
@@ -515,6 +593,8 @@ let quitCleanupStarted = false;
 app.on("before-quit", (event) => {
   if (quitCleanupStarted) return;
   androidMirror.cancelAutomaticRecovery();
+  usbAuthClosing = true;
+  usbDebuggingAutoAllow.stop();
   event.preventDefault();
   if (apkInstaller.busy) {
     if (!quitAfterInstall) {

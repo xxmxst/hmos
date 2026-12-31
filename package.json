@@ -1,6 +1,6 @@
 {
   "name": "hm-remote",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "通过 USB 投屏并控制鸿蒙和 Android 设备的 Windows 桌面工具",
   "main": "dist/main/main.cjs",
@@ -46,7 +46,10 @@
       "output": "release"
     },
     "files": [
-      "dist/**/*",
+      "dist/main/**/*",
+      "dist/preload/**/*",
+      "dist/renderer/**/*",
+      "dist/ocr/**/*",
       "package.json",
       "node_modules/jmuxer/**/*",
       "node_modules/tesseract.js/**/*",

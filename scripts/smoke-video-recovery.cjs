@@ -106,7 +106,7 @@ if(!process.versions.electron){
       await until(()=>run("document.querySelector('#record-button').getAttribute('aria-pressed')==='false' && document.querySelector('#record-button small').textContent==='录屏'"),"terminal recording saved");
       assert.equal(failed,3);
       const folder=join(videos,"鸿蒙投屏助手","录屏");
-      assert.equal(readdirSync(folder).filter(name=>name.endsWith(".webm")&&statSync(join(folder,name)).size>1000).length,1);
+      assert.equal(readdirSync(folder).filter(name=>name.endsWith(".mp4")&&statSync(join(folder,name)).size>1000).length,1);
       await until(()=>mirror.currentSerial===null,"terminal cleanup");
       console.log("Three failed recovery attempts stop retrying and automatically save the recording");
       mirror.recovery.host.restart=restart;
@@ -122,7 +122,7 @@ if(!process.versions.electron){
       await until(()=>window.isDestroyed(),"close saves recording during recovery");
       await pause(1500);
       assert.equal(starts.length,count,"Window close must cancel the pending restart");
-      assert.equal(readdirSync(folder).filter(name=>name.endsWith(".webm")&&statSync(join(folder,name)).size>1000).length,2);
+      assert.equal(readdirSync(folder).filter(name=>name.endsWith(".mp4")&&statSync(join(folder,name)).size>1000).length,2);
       console.log("Closing during pending recovery cancels reconnection and saves the second recording");
       clearTimeout(deadline);finished=true;app.quit();return;
     }
@@ -207,10 +207,11 @@ if(!process.versions.electron){
     await pause(4500);
     assert.equal(starts.length,count,"Manual stop reconnected unexpectedly");
     const folder=join(videos,"鸿蒙投屏助手","录屏");
-    const files=readdirSync(folder).filter(name=>name.endsWith(".webm")&&statSync(join(folder,name)).size>1000);
+    const files=readdirSync(folder).filter(name=>name.endsWith(".mp4")&&statSync(join(folder,name)).size>1000);
     assert.equal(files.length,1,"Recovery must preserve a single recording file");
     const recordingBytes=readFileSync(join(folder,files[0]));
-    assert.equal(recordingBytes.subarray(0,4).toString("hex"),"1a45dfa3");
+    assert.equal(recordingBytes.subarray(4,8).toString("ascii"),"ftyp");
+    assert(recordingBytes.includes(Buffer.from("moov")));
     assert((await physicalPower()).some(mode=>mode==="On"),"Manual stop should restore the physical screen");
     writeFileSync(join(output,"result.json"),JSON.stringify({success:true,serviceStarts:starts.length,recoveryKinds:preparations.map(r=>r.kind),recordingBytes:recordingBytes.length},null,2));
     console.log("Touch/IME forwarding, screenshots, one recording file and manual-stop cancellation passed");

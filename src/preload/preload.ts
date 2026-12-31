@@ -51,6 +51,7 @@ const api: HmRemoteApi = {
   listDevices: () => ipcRenderer.invoke("devices:list") as Promise<DeviceInfo[]>,
   getDiagnostics: () => ipcRenderer.invoke("app:diagnostics") as Promise<Diagnostics>,
   configureAndroid: () => ipcRenderer.invoke("android:configure") as Promise<boolean>,
+  openFiles: (device) => ipcRenderer.invoke("files:open", device),
   installApk: async (device, file) => {
     const path = webUtils.getPathForFile(file);
     if (!path) throw new Error("请拖入磁盘上的 APK 文件");
@@ -63,8 +64,9 @@ const api: HmRemoteApi = {
   copyScreenshot: (device: string, fallback?: OcrFallbackFrame) => ipcRenderer.invoke("screen:copy", device, fallback) as Promise<void>,
   saveScreenshot: (device: string, fallback?: OcrFallbackFrame) => ipcRenderer.invoke("screen:save", device, fallback) as Promise<string | null>,
   beginRecording: () => ipcRenderer.invoke("recording:begin") as Promise<{ id: string } | null>,
-  appendRecording: (id: string, data: ArrayBuffer) => ipcRenderer.invoke("recording:append", id, data) as Promise<void>,
-  finishRecording: (id: string) => ipcRenderer.invoke("recording:finish", id) as Promise<string | null>,
+  openSavedFolder: kind => ipcRenderer.invoke("saved:open-folder", kind),
+  appendRecording: (id, frame) => ipcRenderer.invoke("recording:append", id, frame),
+  finishRecording: (id, durationUs) => ipcRenderer.invoke("recording:finish", id, durationUs),
   onStopRecording: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on("recording:stop-request", listener);
@@ -102,7 +104,13 @@ const api: HmRemoteApi = {
     ipcRenderer.invoke("ocr:recognize", snapshotId) as Promise<OcrResult>,
   cancelOcr: (snapshotId?: string) =>
     ipcRenderer.invoke("ocr:cancel", snapshotId) as Promise<void>,
+  setAutomaticInputPaused: (paused: boolean) => ipcRenderer.send("input:automatic-pause", paused),
   copyText: (text: string) => ipcRenderer.invoke("clipboard:write", text) as Promise<void>,
+  onDeviceCopy: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, success: boolean) => callback(success);
+    ipcRenderer.on("clipboard:copy-result", listener);
+    return () => ipcRenderer.removeListener("clipboard:copy-result", listener);
+  },
   onStatus: (callback: (status: MirrorStatus) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: MirrorStatus) => callback(status);
     ipcRenderer.on("mirror:status", listener);

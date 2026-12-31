@@ -11,11 +11,15 @@ import type { RuntimePaths } from "./paths";
 import type { VideoPacket } from "./mirrorBridge";
 import { encodeScrcpyControl, ScrcpyVideoParser } from "./scrcpyProtocol";
 import { VideoRecovery, TerminalRecoveryError } from "./videoRecovery";
+import { attachScrcpyClipboard } from "./scrcpyDeviceMessages";
+import { ClipboardEchoGuard } from "./clipboardEchoGuard";
 
 export class AdbMirror extends EventEmitter {
   private child: ChildProcessWithoutNullStreams | null = null;
   private videoSocket: Socket | null = null;
   private controlSocket: Socket | null = null;
+  private disposeClipboard: (() => void) | null = null;
+  private readonly clipboardEcho = new ClipboardEchoGuard();
   private adb: AdbClient | null = null;
   private port: number | null = null;
   private remote: string | null = null;
@@ -137,7 +141,7 @@ export class AdbMirror extends EventEmitter {
       const child = this.adb.spawnServer(options.serial, [
         `CLASSPATH=${this.remote}`, "app_process", "/", "com.genymobile.scrcpy.Server", tool.version,
         `scid=${scid}`, "log_level=warn", "audio=false", "video_codec=h264", "tunnel_forward=true",
-        "control=true", "clipboard_autosync=false", "cleanup=true", `power_on=${!this.desiredScreenOff}`,
+        "control=true", "clipboard_autosync=true", "cleanup=true", `power_on=${!this.desiredScreenOff}`,
         "video_codec_options=i-frame-interval=1", `max_fps=${profile.frameRate}`,
         `video_bit_rate=${profile.bitRate * 1_000_000}`,
         `max_size=${options.profileId === "quality" ? 0 : options.profileId === "balanced" ? 1600 : 1024}`
@@ -160,6 +164,12 @@ export class AdbMirror extends EventEmitter {
       this.videoSocket = connection.socket;
       this.controlSocket = await openSocket(port);
       this.ensureCurrent(generation);
+      const controlSocket = this.controlSocket;
+      this.disposeClipboard = attachScrcpyClipboard(controlSocket,
+        () => generation === this.generation && this.controlSocket === controlSocket
+          && !this.recovery.recovering && !["idle", "error", "stopping"].includes(this.currentStatus.state),
+        text => { if (this.clipboardEcho.accept(text)) this.emit("clipboard", text); },
+        () => this.emit("log", "Android 剪贴板返回数据无效，已暂停本连接的剪贴板接收"));
       const parser = new ScrcpyVideoParser(this.major);
       parser.on("screen", (screen: DeviceScreen) => {
         if (generation !== this.generation) return;
@@ -242,7 +252,11 @@ export class AdbMirror extends EventEmitter {
     const messages = encodeScrcpyControl(command, this.currentStatus.screen);
     // Remember an in-flight off request too, so an immediate disconnect queues restoration after it.
     if (command.kind === "screen-power" && !command.on) this.restoreDisplayOnClose = true;
-    if (messages.length) await this.writeControl(Buffer.concat(messages));
+    if (messages.some(message => message[0] === 8)) this.clipboardEcho.clear();
+    const cancelEcho = messages.filter(message => message[0] === 9)
+      .map(message => this.clipboardEcho.remember(message.subarray(14).toString("utf8")));
+    try { if (messages.length) await this.writeControl(Buffer.concat(messages)); }
+    catch (error) { cancelEcho.forEach(cancel => cancel()); throw error; }
     if (command.kind === "screen-power" && generation === this.generation
       && !["idle", "error", "stopping"].includes(this.currentStatus.state)) {
       this.desiredScreenOff = this.restoreDisplayOnClose = !command.on;
@@ -389,6 +403,9 @@ export class AdbMirror extends EventEmitter {
     }
     this.restoreDisplayOnClose = false;
     if (restoreDisplay) this.currentStatus = { ...this.currentStatus, screenPowerOff: false };
+    this.disposeClipboard?.();
+    this.disposeClipboard = null;
+    this.clipboardEcho.clear();
     this.videoSocket?.destroy();
     this.controlSocket?.destroy();
     this.videoSocket = this.controlSocket = null;

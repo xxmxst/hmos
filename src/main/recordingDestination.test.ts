@@ -24,7 +24,7 @@ describe("automatic recording destination", () => {
     const root = await videos();
     const path = await createRecordingPath(root);
     expect(dirname(path)).toBe(join(root, "鸿蒙投屏助手", "录屏"));
-    expect(basename(path)).toMatch(/^录屏-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}-[a-f0-9]{8}\.webm$/);
+    expect(basename(path)).toMatch(/^录屏-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}-[a-f0-9]{8}\.mp4$/);
     expect(await readdir(dirname(path))).toEqual([]);
   });
 
@@ -35,11 +35,14 @@ describe("automatic recording destination", () => {
     const recording = new RecordingFile();
     for (const [index, path] of paths.entries()) {
       const id = recording.begin(path);
-      await recording.append(id, Uint8Array.from(Buffer.from(`session-${index}`)).buffer);
+      await recording.append(id, {
+        data: Uint8Array.from(Buffer.from(`session-${index}`)).buffer, keyFrame: true, timestampUs: 0,
+        config: { width: 320, height: 640, description: new Uint8Array([1, 66, 0, 31, 255, 225, 0]).buffer }
+      });
       expect(await recording.finish(id)).toBe(path);
     }
-    expect((await readFile(paths[0]!)).toString()).toBe("session-0");
-    expect((await readFile(paths[1]!)).toString()).toBe("session-1");
+    expect((await readFile(paths[0]!)).includes("session-0")).toBe(true);
+    expect((await readFile(paths[1]!)).includes("session-1")).toBe(true);
   });
 
   it("reports a useful error when the destination cannot be created", async () => {

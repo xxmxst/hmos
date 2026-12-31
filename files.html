@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+  <title>手机文件</title>
+</head>
+<body>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="folder" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".18" d="M2 19V5Q2 4 3 4H9L12 7H20Q22 7 22 9V19Q22 20 21 20H3Q2 20 2 19Z"/><path d="M2 10H22"/></symbol>
+    <symbol id="doc" viewBox="0 0 24 24"><path d="M5 2H14L20 8V22H5ZM14 2V8H20M9 13H16M9 17H14"/></symbol>
+    <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 17L9 11L14 16L17 13L21 17"/><circle cx="15" cy="8" r="1"/></symbol>
+    <symbol id="video" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="M16 10L22 6V18L16 14"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 19H13"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3V16M7 11L12 16L17 11M4 16V20H20V16"/></symbol>
+    <symbol id="camera" viewBox="0 0 24 24"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="apk" viewBox="0 0 24 24"><path d="M3 7L12 2L21 7V17L12 22L3 17ZM3 7L12 12L21 7M12 12V22M7.5 4.5L16.5 9.5"/></symbol>
+  </svg>
+  <header>
+    <div class="device"><svg><use href="#phone"/></svg><strong id="device">Android</strong></div>
+    <span id="connection">正在连接…</span>
+    <button id="save-files" title="选择电脑目录直接保存（Ctrl+S）" disabled><svg><use href="#download"/></svg>保存到…</button>
+  </header>
+  <div class="tools">
+    <button id="up" title="返回上级目录（Alt+↑）" aria-label="返回上级目录" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4M5 11L12 4L19 11"/></svg></button>
+    <nav id="path" aria-label="当前位置"></nav>
+    <button id="refresh" title="刷新（F5）" aria-label="刷新"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
+  </div>
+  <main>
+    <aside aria-label="常用目录">
+      <button data-dir="/sdcard"><svg><use href="#phone"/></svg>内部存储</button>
+      <button data-dir="/sdcard/Download"><svg><use href="#download"/></svg>下载</button>
+      <button data-dir="/sdcard/DCIM/Camera"><svg><use href="#camera"/></svg>相机</button>
+      <button data-dir="/sdcard/Pictures"><svg><use href="#photo"/></svg>图片</button>
+      <button data-dir="/sdcard/Documents"><svg><use href="#doc"/></svg>文档</button>
+      <button data-dir="/sdcard/Movies"><svg><use href="#video"/></svg>视频</button>
+    </aside>
+    <section aria-label="目录内容">
+      <div class="columns"><input id="all" type="checkbox" aria-label="全选"><span>名称</span><span>大小</span><span class="time">修改时间</span></div>
+      <div id="items" role="listbox" tabindex="0" aria-label="文件列表" aria-multiselectable="true"></div>
+      <div id="empty" role="status"><svg><use href="#folder"/></svg><strong id="empty-title">正在读取…</strong><span id="empty-text"></span><button id="retry" hidden>重试</button></div>
+    </section>
+  </main>
+  <div id="transfer" role="status" hidden>
+    <div><strong id="action"></strong><span id="detail"></span><button id="open-folder" hidden><svg><use href="#folder"/></svg>打开目录</button><button id="dismiss" aria-label="关闭传输提示" hidden>×</button></div>
+    <progress id="progress"></progress>
+    <div id="failures" hidden></div>
+  </div>
+  <footer><span id="count"></span><span id="hint">拖入文件或文件夹上传，右键保存到电脑</span></footer>
+  <div id="drop" hidden><strong>松开上传至</strong><bdi id="destination"></bdi><small>同名保留两份 · APK 仅复制</small></div>
+  <div id="context" role="menu" aria-label="所选文件" hidden>
+    <button id="context-save" role="menuitem"><svg><use href="#download"/></svg>保存到电脑…<kbd>Ctrl+S</kbd></button>
+  </div>
+  <template id="item">
+    <div class="row" role="option" aria-selected="false">
+      <input type="checkbox" tabindex="-1" aria-label="选择">
+      <div class="name"><svg><use/></svg><span></span></div><span class="size"></span><span class="time"></span>
+    </div>
+  </template>
+  <script type="module" src="/src/renderer/files.ts"></script>
+</body>
+</html>
